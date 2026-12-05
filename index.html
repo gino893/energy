@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Energy">
+<title>Energy</title>
+<style>
+:root{--bg:#f2f5f7;--fg:#16212b;--mute:#5a6a7a;--card:#fff;--line:#d8e0e6;--cheap:#0b8f6a;--ok:#92d5bd;--dear:#7d8da1;--bad:#b3261e}
+@media(prefers-color-scheme:dark){:root{--bg:#0f151c;--fg:#e6ecf2;--mute:#93a3b5;--card:#17202a;--line:#2a3643;--cheap:#3ccf9f;--ok:#2b6f5b;--dear:#5d6f84;--bad:#ff8a80}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.5 "Avenir Next",system-ui,sans-serif;font-variant-numeric:tabular-nums;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+main{max-width:860px;margin:0 auto;padding:16px 12px 60px}
+h1{font-size:1.5rem;margin:.2em 0 .1em}h2{font-size:1.1rem;margin:0 0 .6em}
+section{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px;margin:14px 0}
+.mute{color:var(--mute);font-size:.85rem}.err{color:var(--bad);font-size:.9rem}.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:8px}
+button,input,select,textarea{font:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:8px 10px}
+button{cursor:pointer}button.on{background:var(--cheap);border-color:var(--cheap);color:#fff}
+:focus-visible{outline:2px solid var(--cheap);outline-offset:2px}
+form{display:flex;flex-wrap:wrap;gap:8px;align-items:end;margin-bottom:8px}label{display:grid;gap:2px;font-size:.85rem;color:var(--mute)}
+table{width:100%;border-collapse:collapse;font-size:.9rem}th,td{text-align:right;padding:5px 5px;border-bottom:1px solid var(--line)}th:first-child,td:first-child{text-align:left}th{color:var(--mute);font-weight:600}
+.tbl{overflow-x:auto}svg{width:100%;height:auto}textarea{width:100%}summary{cursor:pointer}
+</style></head><body><main>
+<header><h1 id="head">Electricity prices</h1><p id="sub" class="mute"></p><p id="ban" class="err"></p></header>
+<section>
+ <div class="bar"><button id="b0" class="on">Today</button><button id="b1">Tomorrow</button><input type="date" id="day" aria-label="Date">
+ <label style="display:flex;align-items:center;gap:6px">Window <select id="win"><option>2</option><option selected>3</option><option>4</option><option>6</option></select> h</label></div>
+ <div id="chart"></div><p id="note"></p><p id="lic" class="mute"></p>
+ <details><summary class="mute">Prices not loading? Paste them in</summary>
+  <p class="mute">Open <a href="https://api.energy-charts.info/price_next_day?bzn=NL" target="_blank" rel="noopener">tomorrow's prices</a> in Safari, select all, copy, and paste here.</p>
+  <textarea id="paste" rows="3" aria-label="Price data"></textarea><button id="pb">Use these prices</button></details>
+</section>
+<section><h2>Spend</h2><div class="bar"><select id="per"><option>day</option><option>week</option><option selected>month</option><option>year</option></select>
+ <span class="mute">Paid = energy cost per kWh. Market = average over all hours.</span></div><div class="tbl"><table id="spend"></table></div></section>
+<section><h2>Dynamic vs fixed contract</h2>
+ <form id="fc"><label>Fixed price, € per kWh incl. VAT<input id="fp" type="number" step="any" required></label>
+ <label>Fixed fee, € per month incl. VAT<input id="fm" type="number" step="any" required></label><button>Compare</button></form>
+ <div class="tbl"><table id="cmp"></table></div><p id="cmpn" class="mute"></p></section>
+<section><h2>Invoice check</h2>
+ <form id="iv"><label>From<input id="is" type="date" required></label><label>To<input id="ie" type="date" required></label>
+ <label>Invoice total, € incl. VAT<input id="it" type="number" step="any" required></label><button>Check</button></form><div id="ivo"></div></section>
+<section><h2>Import usage</h2><form id="up"><label>CSV with columns timestamp, kWh<input id="f" type="file" accept=".csv,text/csv,text/plain" required></label><button>Import</button></form><p id="upn"></p></section>
+<section><details id="sdet"><summary><h2 style="display:inline">Settings</h2></summary>
+ <form id="sf"><label>Purchase fee, € per kWh excl. VAT<input id="s_fee" type="number" step="any"></label>
+ <label>Delivery fee, € per month incl. VAT<input id="s_dl" type="number" step="any"></label>
+ <label>Grid cost, € per year incl. VAT<input id="s_gr" type="number" step="any"></label>
+ <label>Tax reduction, € per year incl. VAT<input id="s_rd" type="number" step="any"></label>
+ <label>VAT<input id="s_vat" type="number" step="any"></label>
+ <label>CSV timestamp marks the<select id="s_end"><option value="0">start of the interval</option><option value="1">end of the interval</option></select></label>
+ <label>CSV interval<select id="s_min"><option value="60">60 minutes</option><option value="15">15 minutes</option></select></label>
+ <label style="width:100%">Energy tax, € per kWh excl. VAT, one line per year (year=value)<textarea id="s_tax" rows="3"></textarea></label>
+ <button>Save settings</button></form><p id="sn" class="mute">Saved on this phone only.</p></details></section>
+</main>
+<script id="core">
+const TZ="Europe/Amsterdam",QS=Date.UTC(2025,8,30,22)/1e3; // 15-minute price slots start 2025-10-01 local
+const load=(k,d)=>{try{const v=JSON.parse(localStorage.getItem(k));return v==null?d:v}catch(e){return d}};
+const save=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}};
+const S={fee:null,delivery:null,grid:null,reduction:628.96,vat:0.21,tax:"2026=0.09161",tsEnd:false,mins:60,...load("ec_set",{})};
+const slots=load("ec_slots",{}),usage=load("ec_usage",{});let lic=load("ec_lic","Energy-Charts.info");
+const fmt=new Intl.DateTimeFormat("en-GB",{timeZone:TZ,hourCycle:"h23",year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit"});
+const parts=ts=>{const o={};for(const p of fmt.formatToParts(new Date(ts*1e3)))o[p.type]=+p.value;return o};
+const wall=ts=>{const p=parts(ts);return Date.UTC(p.year,p.month-1,p.day,p.hour,p.minute)/1e3}; // local wall clock as UTC seconds
+const z2=n=>String(n).padStart(2,"0"),dayKey=ts=>{const p=parts(ts);return p.year+"-"+z2(p.month)+"-"+z2(p.day)};
+const lab=h=>z2(parts(h).hour)+":00";
+const addDays=(k,n)=>{const[y,m,d]=k.split("-").map(Number);return new Date(Date.UTC(y,m-1,d+n)).toISOString().slice(0,10)};
+const dayStart=k=>{const[y,m,d]=k.split("-").map(Number),u=Date.UTC(y,m-1,d)/1e3;for(const h of[1,2])if(wall(u-h*3600)===u)return u-h*3600};
+const dayHours=k=>(dayStart(addDays(k,1))-dayStart(k))/3600; // 23 / 24 / 25
+const dim=k=>new Date(Date.UTC(+k.slice(0,4),+k.slice(5,7),0)).getUTCDate();
+const diy=k=>{const y=+k.slice(0,4);return(y%4==0&&y%100!=0)||y%400==0?366:365};
+const taxFor=k=>{const y=k.slice(0,4);for(const l of S.tax.split("\n")){const[a,b]=l.split("=").map(s=>s.trim());if(a===y&&b!==""&&!isNaN(+b))return +b}throw Error("No energy tax for "+y+" in Settings")};
+const price=(mwh,k)=>(mwh/1000+(+S.fee||0)+taxFor(k))*(1+S.vat); // EUR/kWh incl. VAT; negative prices stay negative
+const fixedDay=k=>({delivery:(+S.delivery||0)/dim(k),grid:(+S.grid||0)/diy(k),credit:-(+S.reduction||0)/diy(k)});
+const week=k=>{const d=new Date(k+"T00:00Z");d.setUTCDate(d.getUTCDate()+4-(d.getUTCDay()||7));return d.getUTCFullYear()+"-W"+z2(Math.ceil(((d-Date.UTC(d.getUTCFullYear(),0,1))/864e5+1)/7))};
+const pk=(k,per)=>per=="day"?k:per=="week"?week(k):per=="month"?k.slice(0,7):k.slice(0,4);
+function hourly(sl){const g={},o={};for(const t in sl){const h=t-t%3600;(g[h]=g[h]||[]).push(sl[t])}
+ for(const h in g)o[h]={p:g[h].reduce((a,b)=>a+b,0)/g[h].length,ok:g[h].length>=(h>=QS?4:1)};return o}
+function parseTs(s){s=s.trim().replace(/([+-]\d\d)(\d\d)$/,"$1:$2");
+ if(/(Z|[+-]\d\d:\d\d)$/i.test(s))return Date.parse(s)/1e3;
+ const m=s.match(/^(\d{4})-(\d\d)-(\d\d)[T ](\d\d):(\d\d)/);if(!m)throw Error("Unreadable timestamp: "+s);
+ const u=Date.UTC(+m[1],m[2]-1,+m[3],+m[4],+m[5])/1e3,c=[u-7200,u-3600].filter(t=>wall(t)===u);
+ if(c.length!==1)throw Error(s+" is ambiguous or does not exist (clock change day). Export with a UTC offset, like +02:00.");return c[0]}
+function parseCsv(txt,end,mins){const L=txt.replace(/^\uFEFF/,"").split(/\r?\n/).filter(x=>x.trim()),d=L[0].includes(";")?";":",",
+ H=L[0].split(d).map(x=>x.trim().toLowerCase()),a=H.indexOf("timestamp"),b=H.indexOf("kwh");
+ if(a<0||b<0)throw Error("CSV needs the columns: timestamp, kWh");
+ const o={};for(const l of L.slice(1)){const c=l.split(d);let t=parseTs(c[a]);if(end)t-=mins*60;o[t]=+c[b].trim().replace(",",".")}return o}
+function model(){const hp=hourly(slots),uh={},days={},mk={},mc={};
+ for(const t in usage){const h=t-t%3600;uh[h]=(uh[h]||0)+usage[t]}
+ for(const h in uh){const k=dayKey(+h),d=days[k]=days[k]||{kwh:0,v:0,miss:0},x=hp[h];if(!x){d.miss++;continue}d.kwh+=uh[h];d.v+=uh[h]*price(x.p,k)}
+ for(const h in hp){const k=dayKey(+h);mk[k]=(mk[k]||0)+price(hp[h].p,k);mc[k]=(mc[k]||0)+1}
+ for(const k in mk)mk[k]/=mc[k];return{days,mk}}
+function rows(per,alt){const{days,mk}=model(),o={};
+ for(const k of Object.keys(days).sort()){const d=days[k],f=fixedDay(k),q=pk(k,per),r=o[q]=o[q]||{kwh:0,v:0,fx:0,dl:0,alt:0,m:[],miss:0};
+  r.kwh+=d.kwh;r.v+=d.v;r.miss+=d.miss;r.fx+=f.delivery+f.grid+f.credit;r.dl+=f.delivery;
+  if(alt)r.alt+=d.kwh*alt.p+alt.m/dim(k);if(mk[k]!=null)r.m.push(mk[k])}
+ return Object.entries(o).map(([k,r])=>({k,kwh:r.kwh,cost:r.v+r.fx,paid:r.kwh?r.v/r.kwh:null,
+  market:r.m.length?r.m.reduce((a,b)=>a+b,0)/r.m.length:null,dyn:r.v+r.dl,fixed:r.alt,miss:r.miss}))}
+</script>
+<script>
+const $=s=>document.querySelector(s),nl=(x,n)=>x==null||isNaN(x)?"–":x.toLocaleString("nl-NL",{minimumFractionDigits:n,maximumFractionDigits:n});
+const e2=x=>"€ "+nl(x,2),e4=x=>"€ "+nl(x,4),th=c=>"<tr>"+c.map(h=>`<th>${h}</th>`).join("")+"</tr>";
+const say=(el,t,bad)=>{el.textContent=t;el.className=bad?"err":"mute"},num=v=>v===""?null:+v;
+const today=()=>dayKey(Date.now()/1e3),ready=()=>S.fee!=null&&S.delivery!=null&&S.grid!=null;
+async function get(path){const r=await fetch("https://api.energy-charts.info"+path);
+ if(r.status==429)throw Error("The price service allows 2 requests per minute. Try again in a minute.");
+ if(!r.ok)throw Error("Price service error "+r.status);return r.json()}
+function ingest(d){if(!d.unix_seconds||!d.price)throw Error("That is not price data");
+ d.unix_seconds.forEach((t,i)=>{if(d.price[i]!=null)slots[t]=d.price[i]});if(d.license_info)lic=d.license_info;save("ec_slots",slots);save("ec_lic",lic)}
+async function sync(){const t0=today(),tom=addDays(t0,1),tried=load("ec_tried",{}),ts=Object.keys(usage).map(Number),
+ first=ts.length?ts.reduce((a,b)=>Math.min(a,b)):null,want=[];
+ for(let k=first?dayKey(first):addDays(t0,-30);k<=t0;k=addDays(k,1))want.push(k);
+ if(parts(Date.now()/1e3).hour>=13)want.push(tom); // day-ahead prices appear around 13:00
+ const miss=k=>{const s=dayStart(k);return!(slots[s]!=null&&slots[dayStart(addDays(k,1))-(s>=QS?900:3600)]!=null)};
+ const todo=want.filter(k=>miss(k)&&Date.now()-(tried[k]||0)>(k>t0?18e5:216e5));
+ todo.forEach(k=>tried[k]=Date.now());save("ec_tried",tried);
+ const past=todo.filter(k=>k<=t0);
+ if(past.length)ingest(await get(`/price?bzn=NL&start=${past[0]}&end=${past[past.length-1]}`));
+ if(todo.includes(tom)){try{ingest(await get("/price_next_day?bzn=NL"))}catch(e){ingest(await get(`/price?bzn=NL&start=${tom}&end=${tom}`))}}}
+function bars(r,col){const v=r.map(x=>x.p),mx=Math.max(0,...v),mn=Math.min(0,...v),sc=200/((mx-mn)||1),w=700/r.length,z=mx*sc+10;
+ return`<svg viewBox="0 0 720 240" role="img" aria-label="Price per hour">`+r.map((x,i)=>{const h=Math.abs(x.p)*sc;
+  return`<rect x="${10+i*w}" y="${x.p>=0?z-h:z}" width="${Math.max(1,w-2)}" height="${Math.max(1,h)}" style="fill:var(--${col[i]})"><title>${x.l}: € ${x.p.toFixed(4)}</title></rect>`}).join("")+
+  r.map((x,i)=>i%Math.ceil(r.length/8)==0?`<text x="${10+i*w}" y="236" font-size="12" style="fill:var(--mute)">${x.l}</text>`:"").join("")+"</svg>"}
+function chart(){const day=$("#day").value,hp=hourly(slots),s=dayStart(day),e=dayStart(addDays(day,1)),r=[],seen=new Set();
+ $("#lic").textContent="Prices: Energy-Charts.info. "+lic;
+ for(let h=s;h<e;h+=3600){const x=hp[h];if(!x)continue;let l=lab(h);if(seen.has(l))l+="′";seen.add(l);r.push({l,p:price(x.p,day),ok:x.ok})}
+ if(!r.length){$("#chart").innerHTML="";say($("#note"),"No prices for this day yet. Next-day prices appear after about 13:00.");return}
+ const p=r.map(x=>x.p),n=+$("#win").value,idx=[...p.keys()].sort((a,b)=>p[a]-p[b]),cheap=new Set(idx.slice(0,3));
+ let b=0,bs=Infinity;for(let i=0;i+n<=p.length;i++){const q=p.slice(i,i+n).reduce((a,c)=>a+c,0);if(q<bs){bs=q;b=i}}
+ $("#chart").innerHTML=bars(r,p.map((_,i)=>cheap.has(i)?"cheap":i>=b&&i<b+n?"ok":"dear"));
+ $("#head").textContent="Cheapest: "+idx.slice(0,3).sort((a,c)=>a-c).map(i=>r[i].l).join(", ");
+ $("#sub").textContent=day+", € per kWh incl. VAT. Dark green: 3 cheapest hours. Light green: cheapest "+n+"-hour window.";
+ say($("#note"),`Best ${n}-hour window: ${r[b].l} to ${r[b+n-1].l}, average € ${nl(bs/n,4)} per kWh.`+(r.some(x=>!x.ok)?" Some hours are missing 15-minute slots.":""))}
+function spend(){try{const r=rows($("#per").value);$("#spend").innerHTML=r.length?th(["Period","kWh","Spend","Paid /kWh","Market /kWh"])+r.reverse().map(x=>`<tr><td>${x.k}</td><td>${nl(x.kwh,1)}</td><td>${e2(x.cost)}</td><td>${e4(x.paid)}</td><td>${e4(x.market)}</td></tr>`).join(""):"<tr><td>Import a usage CSV to see your spend.</td></tr>"}catch(e){$("#spend").innerHTML=`<tr><td class="err">${e.message}</td></tr>`}}
+function render(){$("#ban").textContent=ready()?"":"Open Settings at the bottom and fill in your purchase fee, delivery fee and grid cost. Until then prices leave out your fee and totals are incomplete.";
+ try{chart()}catch(e){say($("#note"),e.message,true)}spend()}
+const run=async f=>{try{await f()}catch(e){say($("#note"),e.message,true)}};
+$("#fc").onsubmit=ev=>{ev.preventDefault();try{const r=rows("month",{p:+$("#fp").value,m:+$("#fm").value}),t=r.reduce((a,x)=>a+x.fixed-x.dyn,0);
+ $("#cmp").innerHTML=th(["Month","Dynamic","Fixed","Saving"])+r.map(x=>`<tr><td>${x.k}</td><td>${e2(x.dyn)}</td><td>${e2(x.fixed)}</td><td>${e2(x.fixed-x.dyn)}</td></tr>`).join("");
+ say($("#cmpn"),(t>=0?"Dynamic saved "+e2(t):"Dynamic cost "+e2(-t)+" more")+" over this period. Compares energy and delivery fees; grid cost and tax reduction are the same for both.")}catch(e){say($("#cmpn"),e.message,true)}};
+$("#iv").onsubmit=ev=>{ev.preventDefault();try{const a=$("#is").value,b=$("#ie").value;if(b<a)throw Error("End date is before start date");
+ const{days}=model(),fx={delivery:0,grid:0,credit:0};let v=0,kwh=0,miss=0,nd=0,n=0;
+ for(let k=a;k<=b;k=addDays(k,1)){n++;const f=fixedDay(k);for(const x in fx)fx[x]+=f[x];if(days[k]){v+=days[k].v;kwh+=days[k].kwh;miss+=days[k].miss;nd++}}
+ const tot=v+fx.delivery+fx.grid+fx.credit,inv=+$("#it").value,R=(l,x)=>`<tr><td>${l}</td><td>${e2(x)}</td></tr>`;
+ $("#ivo").innerHTML=`<div class="tbl"><table>${R("Energy (variable)",v)+R("Delivery fee",fx.delivery)+R("Grid cost",fx.grid)+R("Tax reduction",fx.credit)}<tr><th>Model total</th><th>${e2(tot)}</th></tr><tr><th>Invoice</th><th>${e2(inv)}</th></tr><tr><th>Difference</th><th>${e2(inv-tot)}</th></tr></table></div>
+ <p class="mute">${nl(kwh,1)} kWh in model. Days without usage data: ${n-nd}. Hours without a price: ${miss}. Check these first, then your fee and grid cost in Settings.</p>`}catch(e){$("#ivo").innerHTML=`<span class="err">${e.message}</span>`}};
+$("#up").onsubmit=async ev=>{ev.preventDefault();try{const o=parseCsv(await $("#f").files[0].text(),S.tsEnd,S.mins),n=Object.keys(o).length;
+ if(!n)throw Error("No rows found in the CSV");Object.assign(usage,o);save("ec_usage",usage);say($("#upn"),`Imported ${n} rows.`);render();run(async()=>{await sync();render()})}catch(e){say($("#upn"),e.message,true)}};
+$("#pb").onclick=()=>run(async()=>{ingest(JSON.parse($("#paste").value));render()});
+$("#sf").onsubmit=ev=>{ev.preventDefault();Object.assign(S,{fee:num($("#s_fee").value),delivery:num($("#s_dl").value),grid:num($("#s_gr").value),reduction:num($("#s_rd").value),
+ vat:num($("#s_vat").value)??0.21,tsEnd:$("#s_end").value=="1",mins:+$("#s_min").value,tax:$("#s_tax").value});save("ec_set",S);say($("#sn"),"Saved on this phone only.");render()};
+$("#s_fee").value=S.fee??"";$("#s_dl").value=S.delivery??"";$("#s_gr").value=S.grid??"";$("#s_rd").value=S.reduction??"";$("#s_vat").value=S.vat;
+$("#s_end").value=S.tsEnd?"1":"0";$("#s_min").value=S.mins;$("#s_tax").value=S.tax;if(!ready())$("#sdet").open=true;
+const pick=o=>{$("#day").value=addDays(today(),o);$("#b0").classList.toggle("on",!o);$("#b1").classList.toggle("on",!!o);render()};
+$("#b0").onclick=()=>pick(0);$("#b1").onclick=()=>pick(1);$("#win").onchange=$("#day").onchange=render;$("#per").onchange=spend;
+pick(0);run(async()=>{await sync();render()});
+</script></body></html>
