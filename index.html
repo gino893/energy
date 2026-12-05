@@ -98,7 +98,7 @@ const $=s=>document.querySelector(s),nl=(x,n)=>x==null||isNaN(x)?"–":x.toLocal
 const e2=x=>"€ "+nl(x,2),e4=x=>"€ "+nl(x,4),th=c=>"<tr>"+c.map(h=>`<th>${h}</th>`).join("")+"</tr>";
 const say=(el,t,bad)=>{el.textContent=t;el.className=bad?"err":"mute"},num=v=>v===""?null:+v;
 const today=()=>dayKey(Date.now()/1e3),ready=()=>S.fee!=null&&S.delivery!=null&&S.grid!=null;
-async function get(path){const r=await fetch("https://api.energy-charts.info"+path);
+async function get(path){let r;try{r=await fetch("https://api.energy-charts.info"+path)}catch(e){throw Error("Could not reach the price service ("+e.message+"). Your browser may be blocked from it; use the paste option under the chart.")}
  if(r.status==429)throw Error("The price service allows 2 requests per minute. Try again in a minute.");
  if(!r.ok)throw Error("Price service error "+r.status);return r.json()}
 function ingest(d){if(!d.unix_seconds||!d.price)throw Error("That is not price data");
@@ -111,8 +111,10 @@ async function sync(){const t0=today(),tom=addDays(t0,1),tried=load("ec_tried",{
  const todo=want.filter(k=>miss(k)&&Date.now()-(tried[k]||0)>(k>t0?18e5:216e5));
  todo.forEach(k=>tried[k]=Date.now());save("ec_tried",tried);
  const past=todo.filter(k=>k<=t0);
+ try{
  if(past.length)ingest(await get(`/price?bzn=NL&start=${past[0]}&end=${past[past.length-1]}`));
- if(todo.includes(tom)){try{ingest(await get("/price_next_day?bzn=NL"))}catch(e){ingest(await get(`/price?bzn=NL&start=${tom}&end=${tom}`))}}}
+ if(todo.includes(tom)){try{ingest(await get("/price_next_day?bzn=NL"))}catch(e){ingest(await get(`/price?bzn=NL&start=${tom}&end=${tom}`))}}
+ }catch(e){todo.forEach(k=>delete tried[k]);save("ec_tried",tried);throw e}}
 function bars(r,col){const v=r.map(x=>x.p),mx=Math.max(0,...v),mn=Math.min(0,...v),sc=200/((mx-mn)||1),w=700/r.length,z=mx*sc+10;
  return`<svg viewBox="0 0 720 240" role="img" aria-label="Price per hour">`+r.map((x,i)=>{const h=Math.abs(x.p)*sc;
   return`<rect x="${10+i*w}" y="${x.p>=0?z-h:z}" width="${Math.max(1,w-2)}" height="${Math.max(1,h)}" style="fill:var(--${col[i]})"><title>${x.l}: € ${x.p.toFixed(4)}</title></rect>`}).join("")+
