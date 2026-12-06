@@ -25,7 +25,7 @@ table{width:100%;border-collapse:collapse;font-size:.9rem}th,td{text-align:right
  <label style="display:flex;align-items:center;gap:6px">Window <select id="win"><option>2</option><option selected>3</option><option>4</option><option>6</option></select> h</label></div>
  <div id="chart"></div><p id="note"></p><p id="lic" class="mute"></p>
  <details><summary class="mute">Prices not loading? Paste them in</summary>
-  <p class="mute">Open <a href="https://api.energy-charts.info/price_next_day?bzn=NL" target="_blank" rel="noopener">tomorrow's prices</a> in Safari, select all, copy, and paste here.</p>
+  <p class="mute">Open <a href="https://api.energy-charts.info/price_next_day?bzn=NL" target="_blank" rel="noopener">tomorrow's prices</a> in a new tab, select all, copy, and paste here.</p>
   <textarea id="paste" rows="3" aria-label="Price data"></textarea><button id="pb">Use these prices</button></details>
 </section>
 <section><h2>Spend</h2><div class="bar"><select id="per"><option>day</option><option>week</option><option selected>month</option><option>year</option></select>
@@ -48,7 +48,7 @@ table{width:100%;border-collapse:collapse;font-size:.9rem}th,td{text-align:right
  <label>CSV interval<select id="s_min"><option value="60">60 minutes</option><option value="15">15 minutes</option></select></label>
  <label style="width:100%">Price relay address (your Cloudflare Worker, optional)<input id="s_relay" type="url" placeholder="https://energy-prices.yourname.workers.dev"></label>
  <label style="width:100%">Energy tax, € per kWh excl. VAT, one line per year (year=value)<textarea id="s_tax" rows="3"></textarea></label>
- <button>Save settings</button></form><p id="sn" class="mute">Saved on this phone only.</p></details></section>
+ <button>Save settings</button></form><p id="sn" class="mute">Saved on this device only.</p></details></section>
 </main>
 <script id="core">
 const TZ="Europe/Amsterdam",QS=Date.UTC(2025,8,30,22)/1e3; // 15-minute price slots start 2025-10-01 local
@@ -115,7 +115,7 @@ async function sync(){const t0=today(),tom=addDays(t0,1),tried=load("ec_tried",{
  try{
  if(past.length)ingest(await get(`/price?bzn=NL&start=${past[0]}&end=${past[past.length-1]}`));
  if(todo.includes(tom)){try{ingest(await get("/price_next_day?bzn=NL"))}catch(e){ingest(await get(`/price?bzn=NL&start=${tom}&end=${tom}`))}}
- }catch(e){todo.forEach(k=>delete tried[k]);save("ec_tried",tried);throw e}}
+ }catch(e){todo.forEach(k=>tried[k]=Date.now()-(k>t0?18e5:216e5)+9e4);save("ec_tried",tried);throw e}} // retry after 90 seconds
 function bars(r,col){const v=r.map(x=>x.p),mx=Math.max(0,...v),mn=Math.min(0,...v),sc=200/((mx-mn)||1),w=700/r.length,z=mx*sc+10;
  return`<svg viewBox="0 0 720 240" role="img" aria-label="Price per hour">`+r.map((x,i)=>{const h=Math.abs(x.p)*sc;
   return`<rect x="${10+i*w}" y="${x.p>=0?z-h:z}" width="${Math.max(1,w-2)}" height="${Math.max(1,h)}" style="fill:var(--${col[i]})"><title>${x.l}: € ${x.p.toFixed(4)}</title></rect>`}).join("")+
@@ -123,7 +123,7 @@ function bars(r,col){const v=r.map(x=>x.p),mx=Math.max(0,...v),mn=Math.min(0,...
 function chart(){const day=$("#day").value,hp=hourly(slots),s=dayStart(day),e=dayStart(addDays(day,1)),r=[],seen=new Set();
  $("#lic").textContent="Prices: Energy-Charts.info. "+lic;
  for(let h=s;h<e;h+=3600){const x=hp[h];if(!x)continue;let l=lab(h);if(seen.has(l))l+="′";seen.add(l);r.push({l,p:price(x.p,day),ok:x.ok})}
- if(!r.length){$("#chart").innerHTML="";say($("#note"),"No prices for this day yet. Next-day prices appear after about 13:00.");return}
+ if(!r.length){$("#chart").innerHTML="";say($("#note"),"No prices for this day yet. They load automatically (next-day prices appear after about 13:00). If this stays empty, reload in a minute.");return}
  const p=r.map(x=>x.p),n=+$("#win").value,idx=[...p.keys()].sort((a,b)=>p[a]-p[b]),cheap=new Set(idx.slice(0,3));
  let b=0,bs=Infinity;for(let i=0;i+n<=p.length;i++){const q=p.slice(i,i+n).reduce((a,c)=>a+c,0);if(q<bs){bs=q;b=i}}
  $("#chart").innerHTML=bars(r,p.map((_,i)=>cheap.has(i)?"cheap":i>=b&&i<b+n?"ok":"dear"));
@@ -147,7 +147,7 @@ $("#up").onsubmit=async ev=>{ev.preventDefault();try{const o=parseCsv(await $("#
  if(!n)throw Error("No rows found in the CSV");Object.assign(usage,o);save("ec_usage",usage);say($("#upn"),`Imported ${n} rows.`);render();run(async()=>{await sync();render()})}catch(e){say($("#upn"),e.message,true)}};
 $("#pb").onclick=()=>run(async()=>{ingest(JSON.parse($("#paste").value));render()});
 $("#sf").onsubmit=ev=>{ev.preventDefault();Object.assign(S,{fee:num($("#s_fee").value),delivery:num($("#s_dl").value),grid:num($("#s_gr").value),reduction:num($("#s_rd").value),
- vat:num($("#s_vat").value)??0.21,tsEnd:$("#s_end").value=="1",mins:+$("#s_min").value,tax:$("#s_tax").value,relay:$("#s_relay").value.trim()});save("ec_set",S);say($("#sn"),"Saved on this phone only.");render();run(async()=>{await sync();render()})};
+ vat:num($("#s_vat").value)??0.21,tsEnd:$("#s_end").value=="1",mins:+$("#s_min").value,tax:$("#s_tax").value,relay:$("#s_relay").value.trim()});save("ec_set",S);say($("#sn"),"Saved on this device only.");render();run(async()=>{await sync();render()})};
 $("#s_fee").value=S.fee??"";$("#s_dl").value=S.delivery??"";$("#s_gr").value=S.grid??"";$("#s_rd").value=S.reduction??"";$("#s_vat").value=S.vat;
 $("#s_end").value=S.tsEnd?"1":"0";$("#s_min").value=S.mins;$("#s_tax").value=S.tax;$("#s_relay").value=S.relay||"";if(!ready())$("#sdet").open=true;
 const pick=o=>{$("#day").value=addDays(today(),o);$("#b0").classList.toggle("on",!o);$("#b1").classList.toggle("on",!!o);render()};
